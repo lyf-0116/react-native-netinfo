@@ -19,6 +19,10 @@ export default class InternetReachability {
   private _configuration: Types.NetInfoConfiguration;
   private _listener: PrivateTypes.NetInfoInternetReachabilityChangeListener;
   private _isInternetReachable: boolean | null | undefined = undefined;
+  // Ordering token of the connectivity generation currently being checked.
+  // Every probe (including the periodic re-checks) reports back with the
+  // token it was launched with.
+  private _currentSequence: number | undefined = undefined;
   private _currentInternetReachabilityCheckHandler: InternetReachabilityCheckHandler | null =
     null;
   private _currentTimeoutHandle: ReturnType<typeof setTimeout> | null = null;
@@ -31,18 +35,39 @@ export default class InternetReachability {
     this._listener = listener;
   }
 
-  private _setIsInternetReachable = (
+  // Update the cached reachability value without notifying the listener. This
+  // is used by the synchronous `update` path: `State` folds the new value into
+  // the converted snapshot and broadcasts that single coherent state itself,
+  // instead of letting the callback merge into the previous `_latestState`.
+  private _storeIsInternetReachable = (
     isInternetReachable: boolean | null,
-  ): void => {
+  ): boolean => {
     if (this._isInternetReachable === isInternetReachable) {
-      return;
+      return false;
     }
 
     this._isInternetReachable = isInternetReachable;
-    this._listener(this._isInternetReachable);
+    return true;
   };
 
-  private _setExpectsConnection = (expectsConnection: boolean | null): void => {
+  private _setIsInternetReachable = (
+    isInternetReachable: boolean | null,
+    sequence?: number,
+  ): void => {
+    if (!this._storeIsInternetReachable(isInternetReachable)) {
+      return;
+    }
+
+    this._listener(
+      this._isInternetReachable,
+      sequence ?? this._currentSequence,
+    );
+  };
+
+  private _setExpectsConnection = (
+    expectsConnection: boolean | null,
+    sequence?: number,
+  ): void => {
     // Cancel any pending check
     if (this._currentInternetReachabilityCheckHandler !== null) {
       this._currentInternetReachabilityCheckHandler.cancel();
@@ -54,22 +79,30 @@ export default class InternetReachability {
       this._currentTimeoutHandle = null;
     }
 
+    this._currentSequence = sequence;
+
     if (expectsConnection && this._configuration.reachabilityShouldRun()) {
       // If we expect a connection, start the process for finding if we have one
       // Set the state to "null" if it was previously false
       if (!this._isInternetReachable) {
-        this._setIsInternetReachable(null);
+        this._storeIsInternetReachable(null);
       }
       // Start a network request to check for internet
       this._currentInternetReachabilityCheckHandler =
-        this._checkInternetReachability();
+        this._checkInternetReachability(sequence);
     } else {
       // If we don't expect a connection or don't run reachability check, just change the state to "false"
-      this._setIsInternetReachable(false);
+      this._storeIsInternetReachable(false);
     }
   };
 
-  private _checkInternetReachability = (): InternetReachabilityCheckHandler => {
+  private _checkInternetReachability = (
+    sequence: number | undefined = this._currentSequence,
+  ): InternetReachabilityCheckHandler => {
+    // Capture the generation this probe belongs to so its result carries the
+    // same ordering token even if a newer connectivity round started while the
+    // request was in flight.
+    const probeSequence = sequence;
     const controller = new AbortController();
 
     const responsePromise = fetch(this._configuration.reachabilityUrl, {
@@ -104,7 +137,7 @@ export default class InternetReachability {
         return this._configuration.reachabilityTest(response);
       })
       .then((result): void => {
-        this._setIsInternetReachable(result);
+        this._setIsInternetReachable(result, probeSequence);
         const nextTimeoutInterval = this._isInternetReachable
           ? this._configuration.reachabilityLongTimeout
           : this._configuration.reachabilityShortTimeout;
@@ -121,7 +154,7 @@ export default class InternetReachability {
             controller.abort();
           }
 
-          this._setIsInternetReachable(false);
+          this._setIsInternetReachable(false, probeSequence);
           this._currentTimeoutHandle = setTimeout(
             this._checkInternetReachability,
             this._configuration.reachabilityShortTimeout,
@@ -145,14 +178,17 @@ export default class InternetReachability {
     };
   };
 
-  public update = (state: PrivateTypes.NetInfoNativeModuleState): void => {
+  public update = (
+    state: PrivateTypes.NetInfoNativeModuleState,
+    sequence?: number,
+  ): void => {
     if (
       typeof state.isInternetReachable === 'boolean' &&
       this._configuration.useNativeReachability
     ) {
-      this._setIsInternetReachable(state.isInternetReachable);
+      this._storeIsInternetReachable(state.isInternetReachable);
     } else {
-      this._setExpectsConnection(state.isConnected);
+      this._setExpectsConnection(state.isConnected, sequence);
     }
   };
 

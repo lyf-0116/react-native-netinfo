@@ -38,4 +38,9 @@ export interface NetInfoNativeModule {
 
 export type NetInfoInternetReachabilityChangeListener = (
   isInternetReachable: boolean | null | undefined,
+  // Monotonic ordering token of the connectivity generation the reachability
+  // check was launched for. It lives in the same sequence domain as the state
+  // revisions owned by `State`, so late probe results can be compared against
+  // the currently committed generation.
+  sequence?: number,
 ) => void;
