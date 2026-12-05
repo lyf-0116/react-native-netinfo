@@ -31,12 +31,16 @@ const RNCNetInfoMock = {
   fetch: jest.fn(),
   refresh: jest.fn(),
   addEventListener: jest.fn(),
+  addQualityEventListener: jest.fn(),
   useNetInfo: jest.fn(),
+  useNetInfoQuality: jest.fn(),
 };
 
 RNCNetInfoMock.fetch.mockResolvedValue(defaultState);
 RNCNetInfoMock.refresh.mockResolvedValue(defaultState);
 RNCNetInfoMock.useNetInfo.mockReturnValue(defaultState);
+RNCNetInfoMock.useNetInfoQuality.mockReturnValue(null);
 RNCNetInfoMock.addEventListener.mockReturnValue(jest.fn());
+RNCNetInfoMock.addQualityEventListener.mockReturnValue(jest.fn());
 
 module.exports = RNCNetInfoMock;

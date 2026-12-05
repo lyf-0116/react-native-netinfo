@@ -16,7 +16,9 @@ import * as PrivateTypes from './privateTypes';
 export default class State {
   private _nativeEventSubscription: NativeEventSubscription | null = null;
   private _subscriptions = new Set<Types.NetInfoChangeHandler>();
+  private _qualitySubscriptions = new Set<Types.NetInfoQualityChangeHandler>();
   private _latestState: Types.NetInfoState | null = null;
+  private _latestQuality: Types.NetInfoQualityState = null;
   private _internetReachability: InternetReachability;
 
   constructor(configuration: Types.NetInfoConfiguration) {
@@ -24,6 +26,7 @@ export default class State {
     this._internetReachability = new InternetReachability(
       configuration,
       this._handleInternetReachabilityUpdate,
+      this._handleQualityUpdate,
     );
 
     // Add the subscription to the native events
@@ -63,6 +66,13 @@ export default class State {
     } as Types.NetInfoState;
     this._latestState = nextState;
     this._subscriptions.forEach((handler): void => handler(nextState));
+  };
+
+  private _handleQualityUpdate = (
+    quality: Types.NetInfoQualityState,
+  ): void => {
+    this._latestQuality = quality;
+    this._qualitySubscriptions.forEach((handler): void => handler(quality));
   };
 
   public _fetchCurrentState = async (
@@ -123,6 +133,19 @@ export default class State {
     this._subscriptions.delete(handler);
   };
 
+  public latestQuality = (): Types.NetInfoQualityState => {
+    return this._latestQuality;
+  };
+
+  public addQuality = (handler: Types.NetInfoQualityChangeHandler): void => {
+    this._qualitySubscriptions.add(handler);
+    handler(this._latestQuality);
+  };
+
+  public removeQuality = (handler: Types.NetInfoQualityChangeHandler): void => {
+    this._qualitySubscriptions.delete(handler);
+  };
+
   public tearDown = (): void => {
     if (this._internetReachability) {
       this._internetReachability.tearDown();
@@ -133,5 +156,6 @@ export default class State {
     }
 
     this._subscriptions.clear();
+    this._qualitySubscriptions.clear();
   };
 }

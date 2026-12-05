@@ -7,7 +7,11 @@
  * @format
  */
 
-import {NetInfoConfiguration, NetInfoState} from './types';
+import {
+  NetInfoConfiguration,
+  NetInfoQualityState,
+  NetInfoState,
+} from './types';
 
 export const DEVICE_CONNECTIVITY_EVENT = 'netInfo.networkStatusDidChange';
 
@@ -38,4 +42,8 @@ export interface NetInfoNativeModule {
 
 export type NetInfoInternetReachabilityChangeListener = (
   isInternetReachable: boolean | null | undefined,
+) => void;
+
+export type NetInfoQualityChangeListener = (
+  quality: NetInfoQualityState,
 ) => void;

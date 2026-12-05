@@ -117,7 +117,33 @@ export function addEventListener(
 
   _state.add(listener);
   return (): void => {
-    _state && _state.remove(listener);
+    if (_state) {
+      _state.remove(listener);
+    }
+  };
+}
+
+/**
+ * Subscribe to continuous network quality measurements. The callback receives
+ * `null` until a full sliding window of probe samples has been collected, then
+ * receives the window's average latency and packet loss.
+ *
+ * @param listener The listener which is called when the measured quality changes.
+ *
+ * @returns A function which can be called to unsubscribe.
+ */
+export function addQualityEventListener(
+  listener: Types.NetInfoQualityChangeHandler,
+): Types.NetInfoQualitySubscription {
+  if (!_state) {
+    _state = createState();
+  }
+
+  _state.addQuality(listener);
+  return (): void => {
+    if (_state) {
+      _state.removeQuality(listener);
+    }
   };
 }
 
@@ -148,6 +174,31 @@ export function useNetInfo(
   }, []);
 
   return netInfo;
+}
+
+/**
+ * A React Hook into this library's continuous network quality measurements.
+ * The value is `null` until the configured sliding window has enough samples.
+ *
+ * @param {Partial<Types.NetInfoConfiguration>} configuration - Configure the isolated network checker managed by this hook
+ *
+ * @returns The measured network quality, or `null` while warming up.
+ */
+export function useNetInfoQuality(
+  configuration?: Partial<Types.NetInfoConfiguration>,
+): Types.NetInfoQualityState {
+  if (configuration) {
+    configure(configuration);
+  }
+
+  const [quality, setQuality] = useState<Types.NetInfoQualityState>(null);
+
+  useEffect((): (() => void) => {
+    const unsubscribe = addQualityEventListener(setQuality);
+    return () => unsubscribe();
+  }, []);
+
+  return quality;
 }
 
 /**
@@ -207,6 +258,8 @@ export default {
   fetch,
   refresh,
   addEventListener,
+  addQualityEventListener,
   useNetInfo,
+  useNetInfoQuality,
   useNetInfoInstance,
 };

@@ -11,7 +11,9 @@ const DEFAULT_CONFIGURATION: Types.NetInfoConfiguration = {
   reachabilityRequestTimeout: 15 * 1000, // 15s
   reachabilityShouldRun: (): boolean => true,
   shouldFetchWiFiSSID: false,
-  useNativeReachability: true
+  useNativeReachability: true,
+  qualitySampleInterval: 10 * 1000, // 10s
+  qualityWindowSize: 10,
 };
 
 export default DEFAULT_CONFIGURATION;

@@ -123,4 +123,48 @@ export interface NetInfoConfiguration {
   reachabilityShouldRun: () => boolean;
   shouldFetchWiFiSSID: boolean;
   useNativeReachability: boolean;
+  /**
+   * Fixed cadence for network quality samples, in milliseconds. This is
+   * independent from the reachability scheduling timeouts.
+   */
+  qualitySampleInterval?: number;
+  /**
+   * Number of completed samples kept in the sliding quality window.
+   */
+  qualityWindowSize?: number;
+  // Aliases kept for compatibility with earlier quality configuration names.
+  qualityCheckInterval?: number;
+  qualityWindowLength?: number;
 }
+
+export type NetInfoProbeOutcome =
+  | 'success'
+  | 'timeout'
+  | 'canceled'
+  | 'error';
+
+export interface NetInfoProbeResult {
+  outcome: NetInfoProbeOutcome;
+  startedAt: number;
+  endedAt: number;
+  latency: number;
+  response?: Response;
+  error?: unknown;
+}
+
+export interface NetInfoQuality {
+  /**
+   * Average probe round-trip time over the sliding window, in milliseconds.
+   */
+  latency: number;
+  /**
+   * Fraction of completed probes that did not get a response, from 0 to 1.
+   */
+  packetLoss: number;
+}
+
+export type NetInfoQualityState = NetInfoQuality | null;
+export type NetInfoQualityChangeHandler = (
+  quality: NetInfoQualityState,
+) => void;
+export type NetInfoQualitySubscription = () => void;

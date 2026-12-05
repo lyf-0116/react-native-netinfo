@@ -157,11 +157,14 @@ const { netInfo: { type, isConnected }, refresh } = useNetInfoInstance();
   * [`NetInfoState`](#netinfostate)
   * [`NetInfoStateType`](#netinfostatetype)
   * [`NetInfoCellularGeneration`](#netinfocellulargeneration)
+  * [`NetInfoQuality`](#netinfoquality)
 * **Global instance methods:**
   * [`fetch()`](#fetch)
   * [`refresh()`](#refresh)
   * [`addEventListener()`](#addeventlistener)
+  * [`addQualityEventListener()`](#addqualityeventlistener)
   * [`useNetInfo()`](#usenetinfo)
+  * [`useNetInfoQuality()`](#usenetinfoquality)
 * **Isolated instance:**
   * [`useNetInfoInstance()`](#usenetinfoinstance)
 
@@ -247,6 +250,16 @@ Describes the current generation of the `cellular` connection. It is an enum wit
 | `3g`      | Currently connected to a 3G cellular network. Includes EHRPD, EVDO, HSPA, HSUPA, HSDPA, and UTMS type connections |
 | `4g`      | Currently connected to a 4G cellular network. Includes HSPAP and LTE type connections                             |
 | `5g`      | Currently connected to a 5G cellular network. Includes NRNSA (iOS only) and NR type connections                   |
+
+#### `NetInfoQuality`
+Describes the measured quality of the current network over a sliding window of probes.
+
+| Property | Type | Description |
+| ----- | ----- | ----- |
+| `latency` | `number` | Average probe round-trip time in the window, in milliseconds. |
+| `packetLoss` | `number` | Fraction of completed probes that timed out or failed, from `0` to `1`. Canceled probes are excluded. |
+
+The quality value is `null` until `qualityWindowSize` completed probes have been collected. Use this to avoid lowering video bitrate from a partial window.
   
 #### `NetInfoConfiguration`
 The configuration options for the library.
@@ -263,6 +276,8 @@ The configuration options for the library.
 | `reachabilityShouldRun` | `() => boolean`                          | `() => true` | A function which returns a boolean to determine if checkInternetReachability should be run.                                                   |                    
 | `shouldFetchWiFiSSID` | `boolean`                          | `false` | A flag indicating one of the requirements on iOS has been met to retrieve the network (B)SSID, and the native SSID retrieval APIs should be called.  This has no effect on Android.
 | `useNativeReachability` | `boolean`                          | `true` | A flag indicating whether or not Netinfo should use native reachability checks, if available. 
+| `qualitySampleInterval` | `number` | 10 seconds | Fixed interval between network quality probes. This is independent of the reachability timeouts, so a trend is sampled on a predictable cadence.
+| `qualityWindowSize` | `number` | `10` | Number of completed probes used by the sliding quality window. Quality remains `null` until the window is full.
 
 
 ### Global instance methods
@@ -309,6 +324,23 @@ const unsubscribe = NetInfo.addEventListener(state => {
 unsubscribe();
 ```
 
+#### `addQualityEventListener()`
+
+Subscribe to continuous network quality measurements. The callback receives `null` until the sliding window is full, then receives [`NetInfoQuality`](#netinfoquality) updates. A canceled probe is not counted as packet loss; only completed timeouts or failures are.
+
+```javascript
+import {addQualityEventListener} from "@react-native-community/netinfo";
+
+const unsubscribe = addQualityEventListener(quality => {
+  if (quality) {
+    console.log("Latency", quality.latency);
+    console.log("Packet loss", quality.packetLoss);
+  }
+});
+
+unsubscribe();
+```
+
 #### `useNetInfo()`
 
 A [React Hook](https://reactjs.org/docs/hooks-intro.html) which can be used to get access to the latest state from the global instance. It returns a hook with the [`NetInfoState`](README.md#netinfostate) type.
@@ -345,6 +377,26 @@ const YourComponent = () => {
   });
 
   // ...
+};
+```
+
+#### `useNetInfoQuality()`
+
+A React Hook which returns the latest [`NetInfoQuality`](#netinfoquality) measurement, or `null` while the window is warming up.
+
+```jsx
+import {useNetInfoQuality} from "@react-native-community/netinfo";
+
+const YourComponent = () => {
+  const quality = useNetInfoQuality();
+
+  return (
+    <Text>
+      {quality
+        ? `Latency ${quality.latency}ms, loss ${quality.packetLoss}`
+        : "Measuring network quality"}
+    </Text>
+  );
 };
 ```
 
