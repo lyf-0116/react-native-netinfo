@@ -164,6 +164,8 @@ const { netInfo: { type, isConnected }, refresh } = useNetInfoInstance();
   * [`useNetInfo()`](#usenetinfo)
 * **Isolated instance:**
   * [`useNetInfoInstance()`](#usenetinfoinstance)
+* **Verification:**
+  * [Network coherence: VPN, dual-SIM and subscription churn](#network-coherence-vpn-dual-sim-and-subscription-churn)
 
 ### Types
 
@@ -431,6 +433,38 @@ const YourComponent = () => {
   const { netInfo } = useNetInfoInstance(isPaused, config);
   //...
 ```
+
+## Network coherence: VPN, dual-SIM and subscription churn
+
+The state pipeline commits one coherent `NetInfoState` per system callback and preserves every detail cell pages render (`details.ssid`, `details.carrier`, `details.strength`, ...).
+
+- **VPN across platform variants.** Some ends report a VPN network as `type: 'vpn'`, sometimes with the underlying access details attached; other ends never emit the `vpn` value and keep reporting the underlying `wifi`/`cellular` type. The mapping keeps the exact native type and every detail field instead of rewriting them, so a VPN-backed WiFi -> cellular switch is delivered as a new notification with the new carrier and signal cells on both variants. `resolveAccessHint` in `src/internal/coherence.ts` recovers the underlying family (wifi/cellular/vpn) from a `vpn` payload for diagnostics.
+- **Subscription churn.** The global singleton keeps its native event bridge and subscriber set across `configure()` calls; the unsubscribe returned by `addEventListener()` removes exactly the listener it registered. `useNetInfo(configuration)` applies configuration once on mount instead of calling `configure()` on every render: the render-phase call tore down the singleton while the hook's empty-dependency effect stayed bound to the destroyed instance, so a long-lived page went silent after a state-triggered re-render until it re-subscribed. A throwing listener is isolated so one page cannot interrupt delivery to the others.
+- **Android dual-SIM collection.** `ConnectivityReceiver` resolves the operator for the default data subscription through `SubscriptionManager.getDefaultDataSubscriptionId()` and `TelephonyManager.createForSubscriptionId(...)`, with the legacy global lookup as a fallback, and includes the carrier in the change signature. A SIM switch that leaves `ConnectionType`, cellular generation and reachability unchanged therefore still emits an event carrying the new card's carrier.
+
+### Diagnostics and acceptance harness
+
+`networkDiagnostics` (exported from the package entry point and implemented in `src/internal/coherence.ts`) keeps a bounded in-memory trail of grouped raw callbacks `{ seq, type, carrier, ssid, signal, reachability, accessHint, raw }`, the delivered states and field-by-field alignments. It performs no filesystem I/O on the callback path; the verification harness persists the trail.
+
+The reproducible acceptance harness in `src/__tests__/networkCoherence.spec.ts` runs both scenarios 200 times each:
+
+- **Scenario A - VPN + dual-SIM:** a WiFi -> cellular switch while VPN stays up, across both `vpn`-typed and underlying-typed platform profiles. Each run asserts exactly one fresh notification for the switch and full field alignment between the grouped raw callback and the delivered state (type, carrier, signal, reachability and the SSID cell preserved).
+- **Scenario B - subscription churn:** 20 rounds of multi-page subscribe/unsubscribe per run (200 runs). The page that stays mounted keeps receiving every later update, removed pages stop receiving after unsubscribe, and the terminal event reaches the survivor with matching fields.
+
+The harness also measures single `fetch()` query cost and system-callback -> listener / React-commit latency against the budgets `8ms` target / `12ms` concession for queries and `60ms` target / `90ms` hard reject for page updates.
+
+```bash
+yarn verify:coherence   # runs the harness and writes the artifacts below
+yarn test:coherence      # runs the same Jest harness without writing artifacts
+```
+
+`yarn verify:coherence` writes:
+
+- `artifacts/netinfo-raw-callbacks.jsonl` - every raw callback grouped as type / carrier / reachability (plus SSID, signal and the full payload).
+- `artifacts/netinfo-field-alignment.json` - per-callback field-by-field alignment and preserved display cells.
+- `artifacts/netinfo-coherence-report.json` - run counts, failures, latency percentiles, budget gates and `passed`.
+
+The default `yarn test:jest` runs the coherence spec together with the existing listener and fetch suites on the iOS, Android and Web Jest projects.
 
 ## Troubleshooting
 

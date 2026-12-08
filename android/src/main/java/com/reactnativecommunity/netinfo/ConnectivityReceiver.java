@@ -10,7 +10,9 @@ import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
+import android.os.Build;
 import android.telephony.TelephonyManager;
+import android.telephony.SubscriptionManager;
 
 import com.facebook.react.bridge.Arguments;
 import com.facebook.react.bridge.Promise;
@@ -47,6 +49,12 @@ public abstract class ConnectivityReceiver {
     private CellularGeneration mCellularGeneration = null;
     private boolean mIsInternetReachable = false;
     private Boolean mIsInternetReachableOverride;
+    // Operator name of the active data subscription captured with the last
+    // connectivity update. Dual-SIM devices can switch the active card without
+    // changing ConnectionType/CellularGeneration/reachability, so carrier is
+    // part of the change signature.
+    @Nullable
+    private String mCarrier = null;
 
     private static String getSubnet(InetAddress inetAddress) throws SocketException {
         NetworkInterface netAddress = NetworkInterface.getByInetAddress(inetAddress);
@@ -92,7 +100,11 @@ public abstract class ConnectivityReceiver {
 
     public void setIsInternetReachableOverride(boolean isInternetReachableOverride) {
         this.mIsInternetReachableOverride = isInternetReachableOverride;
-        updateConnectivity(mConnectionType, mCellularGeneration, mIsInternetReachable);
+        updateConnectivity(
+                mConnectionType,
+                mCellularGeneration,
+                mIsInternetReachable,
+                getCurrentCarrier());
     }
 
     public void clearIsInternetReachableOverride() {
@@ -111,6 +123,18 @@ public abstract class ConnectivityReceiver {
             @Nonnull ConnectionType connectionType,
             @Nullable CellularGeneration cellularGeneration,
             boolean isInternetReachableRaw) {
+        updateConnectivity(
+                connectionType,
+                cellularGeneration,
+                isInternetReachableRaw,
+                getCurrentCarrier());
+    }
+
+    void updateConnectivity(
+            @Nonnull ConnectionType connectionType,
+            @Nullable CellularGeneration cellularGeneration,
+            boolean isInternetReachableRaw,
+            @Nullable String carrier) {
         boolean isInternetReachable = mIsInternetReachableOverride == null
                 ? isInternetReachableRaw
                 : mIsInternetReachableOverride;
@@ -120,14 +144,64 @@ public abstract class ConnectivityReceiver {
         boolean connectionTypeChanged = connectionType != mConnectionType;
         boolean cellularGenerationChanged = cellularGeneration != mCellularGeneration;
         boolean isInternetReachableChanged = isInternetReachable != mIsInternetReachable;
+        boolean carrierChanged = !java.util.Objects.equals(carrier, mCarrier);
 
-        if (connectionTypeChanged || cellularGenerationChanged || isInternetReachableChanged) {
+        if (connectionTypeChanged
+                || cellularGenerationChanged
+                || isInternetReachableChanged
+                || carrierChanged) {
             mConnectionType = connectionType;
             mCellularGeneration = cellularGeneration;
             mIsInternetReachable = isInternetReachable;
+            mCarrier = carrier;
             if (hasListener) {
                 sendConnectivityChangedEvent();
             }
+        }
+    }
+
+    /**
+     * Resolve the operator name for the currently active data subscription.
+     *
+     * <p>The default {@link TelephonyManager} is not subscription-aware and can keep returning
+     * the previous SIM's operator after a dual-SIM data switch. On API 24+ we ask the
+     * SubscriptionManager for the default data subscription and query a
+     * subscription-specific TelephonyManager. Any permission/device failure falls back to the
+     * legacy global lookup so behavior on old/locked devices is unchanged.
+     */
+    @Nullable
+    protected String getCurrentCarrier() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                SubscriptionManager subscriptionManager =
+                        (SubscriptionManager) mReactContext.getSystemService(
+                                Context.TELEPHONY_SUBSCRIPTION_SERVICE);
+                if (subscriptionManager != null) {
+                    int defaultDataSubscriptionId =
+                            SubscriptionManager.getDefaultDataSubscriptionId();
+                    if (defaultDataSubscriptionId >= 0 && mTelephonyManager != null) {
+                        TelephonyManager subscriptionTelephonyManager =
+                                mTelephonyManager.createForSubscriptionId(
+                                        defaultDataSubscriptionId);
+                        String carrier = subscriptionTelephonyManager.getNetworkOperatorName();
+                        if (carrier != null && !carrier.isEmpty()) {
+                            return carrier;
+                        }
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // Some devices restrict subscription APIs; fall through to the legacy lookup.
+            }
+        }
+
+        if (mTelephonyManager == null) {
+            return null;
+        }
+        try {
+            String carrier = mTelephonyManager.getNetworkOperatorName();
+            return carrier != null && !carrier.isEmpty() ? carrier : null;
+        } catch (RuntimeException ignored) {
+            return null;
         }
     }
 
@@ -186,7 +260,7 @@ public abstract class ConnectivityReceiver {
                 }
 
                 // Add the network operator name, if there is one
-                String carrier = mTelephonyManager.getNetworkOperatorName();
+                String carrier = mCarrier != null ? mCarrier : getCurrentCarrier();
                 if (carrier != null) {
                     details.putString("carrier", carrier);
                 }

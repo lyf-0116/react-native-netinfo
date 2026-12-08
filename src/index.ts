@@ -13,6 +13,13 @@ import DEFAULT_CONFIGURATION from './internal/defaultConfiguration';
 import NativeInterface from './internal/nativeInterface';
 import State from './internal/state';
 import * as Types from './internal/types';
+export {networkDiagnostics} from './internal/coherence';
+export type {
+  RawConnectivityGroup,
+  FieldAlignment,
+  FieldComparison,
+  DiagnosticsEvent,
+} from './internal/coherence';
 
 // Stores the currently used configuration
 let _configuration = DEFAULT_CONFIGURATION;
@@ -29,8 +36,11 @@ let requestQueue: ((state: Types.NetInfoState) => void)[] = [];
 
 /**
  * Configures the library with the given configuration. Note that calling this will stop all
- * previously added listeners from being called again. It is best to call this right when your
- * application is started to avoid issues. The configuration sets up a global singleton instance.
+ * previously added listeners from being called again in older versions; the current singleton
+ * keeps its native event bridge and subscriber set across reconfiguration, so pages that stay
+ * mounted keep receiving updates through subscribe/unsubscribe and configuration churn. It is
+ * still best to call this right when your application is started. The configuration sets up a
+ * global singleton instance.
  *
  * @param configuration The new configuration to set.
  */
@@ -43,7 +53,8 @@ export function configure(
   };
 
   if (_state) {
-    _state.tearDown();
+    _state.reconfigure(_configuration);
+  } else {
     _state = createState();
   }
 
@@ -115,9 +126,14 @@ export function addEventListener(
     _state = createState();
   }
 
-  _state.add(listener);
+  // Bind the unsubscribe to the exact state the listener was registered on.
+  // Removing from that captured instance keeps subscribe/unsubscribe rounds
+  // independent and makes a stale closure unable to touch another subscription
+  // set, even if the singleton is recreated by a future configuration path.
+  const state = _state;
+  state.add(listener);
   return (): void => {
-    _state && _state.remove(listener);
+    state.remove(listener);
   };
 }
 
@@ -131,10 +147,6 @@ export function addEventListener(
 export function useNetInfo(
   configuration?: Partial<Types.NetInfoConfiguration>,
 ): Types.NetInfoState {
-  if (configuration) {
-    configure(configuration);
-  }
-
   const [netInfo, setNetInfo] = useState<Types.NetInfoState>({
     type: Types.NetInfoStateType.unknown,
     isConnected: null,
@@ -143,8 +155,20 @@ export function useNetInfo(
   });
 
   useEffect((): (() => void) => {
+    // Configuration is an app-level singleton setting (see `configure`).
+    // Applying it from the effect, once per mount, avoids tearing down the
+    // singleton State on every re-render: the previous render-phase call
+    // recreated the State while this empty-dependency effect only subscribed
+    // once, so a long-lived page was left listening on a destroyed instance
+    // and went silent after the first update until it re-subscribed.
+    if (configuration) {
+      configure(configuration);
+    }
+
     const unsubscribe = addEventListener(setNetInfo);
     return () => unsubscribe();
+    // The hook subscribes once for the component lifetime; configuration is
+    // applied at mount to match the global singleton contract.
   }, []);
 
   return netInfo;
